@@ -13,6 +13,7 @@ import VanTracker from "./pages/VanTracker";
 import Analytics from "./pages/Analytics";
 import Rewards from "./pages/Rewards";
 import Awareness from "./pages/Awareness";
+import Contact from "./pages/Contact";
 
 const queryClient = new QueryClient();
 
@@ -32,6 +33,7 @@ const App = () => (
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/rewards" element={<Rewards />} />
           <Route path="/awareness" element={<Awareness />} />
+          <Route path="/contact" element={<Contact />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>

@@ -65,6 +65,9 @@ export const Header = () => {
           <Link to="/awareness" className="text-sm font-medium hover:text-primary transition-colors">
             Awareness
           </Link>
+          <Link to="/contact" className="text-sm font-medium hover:text-primary transition-colors">
+            Contact
+          </Link>
         </nav>
 
         <div className="flex items-center gap-4">
@@ -155,6 +158,13 @@ export const Header = () => {
               onClick={() => setMobileMenuOpen(false)}
             >
               Awareness
+            </Link>
+            <Link
+              to="/contact"
+              className="text-sm font-medium hover:text-primary transition-colors py-2"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Contact
             </Link>
           </div>
         </nav>
