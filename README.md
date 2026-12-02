@@ -1,4 +1,5 @@
-# Welcome to your Lovable project
+# WELL-BEING
+## A Citizen-centric Smart Waste Management and Recycling Platform
 
 ## Project info 
 
