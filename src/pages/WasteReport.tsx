@@ -18,7 +18,10 @@ declare global {
 
 const loadLeaflet = (): Promise<void> => {
   return new Promise((resolve, reject) => {
-    if (window.L) return resolve();
+    if (window.L) {
+      resolve();
+      return;
+    }
 
     if (!document.querySelector("#leaflet-css")) {
       const link = document.createElement("link");
@@ -28,11 +31,17 @@ const loadLeaflet = (): Promise<void> => {
       document.head.appendChild(link);
     }
 
-    const existing = document.querySelector("#leaflet-script") as HTMLScriptElement | null;
+    const existing = document.querySelector(
+      "#leaflet-script"
+    ) as HTMLScriptElement | null;
 
     if (existing) {
       existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("Map loading failed")), { once: true });
+      existing.addEventListener(
+        "error",
+        () => reject(new Error("Map loading failed")),
+        { once: true }
+      );
       return;
     }
 
@@ -69,8 +78,11 @@ export default function WasteReport() {
 
   const [imageFile, setImageFile] = useState<File | null>(null);
 
+  // Check login
   const checkUser = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
     if (!user) {
       navigate("/auth");
@@ -80,58 +92,92 @@ export default function WasteReport() {
     setUser(user);
   };
 
-  // Convert GPS coordinates into a complete readable address
-  const updateSelectedLocation = async (lat: number, lon: number) => {
-    setFormData(prev => ({
+  // Convert coordinates into a readable address
+  const updateSelectedLocation = async (
+    lat: number,
+    lon: number
+  ) => {
+    setFormData((prev) => ({
       ...prev,
       location_lat: lat,
       location_lon: lon,
-      location_address: "Detecting full address...",
+      location_address: "Detecting your full address...",
     }));
 
     try {
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&addressdetails=1&zoom=18`
-      );
+      let fullAddress = "";
 
-      if (!response.ok) throw new Error("Address lookup failed");
+      // First service: OpenStreetMap
+      try {
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&addressdetails=1&zoom=18`,
+          {
+            headers: {
+              "Accept-Language": "en",
+            },
+          }
+        );
 
-      const result = await response.json();
-      const a = result.address || {};
+        if (response.ok) {
+          const result = await response.json();
+          fullAddress = result.display_name || "";
+        }
+      } catch (error) {
+        console.log("OpenStreetMap lookup failed:", error);
+      }
 
-      const fullAddress = result.display_name || [
-        a.house_number,
-        a.road,
-        a.suburb,
-        a.neighbourhood,
-        a.city || a.town || a.village,
-        a.county,
-        a.state,
-        a.postcode,
-        a.country,
-      ].filter(Boolean).join(", ");
+      // Backup service: BigDataCloud
+      if (!fullAddress) {
+        const response = await fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`
+        );
 
-      setFormData(prev => ({
+        if (!response.ok) {
+          throw new Error("Backup address lookup failed");
+        }
+
+        const result = await response.json();
+
+        fullAddress = [
+          result.locality,
+          result.city,
+          result.principalSubdivision,
+          result.postcode,
+          result.countryName,
+        ]
+          .filter(Boolean)
+          .filter(
+            (value: string, index: number, array: string[]) =>
+              array.indexOf(value) === index
+          )
+          .join(", ");
+      }
+
+      if (!fullAddress) {
+        throw new Error("Address not found");
+      }
+
+      setFormData((prev) => ({
         ...prev,
         location_lat: lat,
         location_lon: lon,
-        location_address: fullAddress || `${lat}, ${lon}`,
+        location_address: fullAddress,
       }));
     } catch (error) {
-      console.error(error);
+      console.error("Address detection error:", error);
 
-      setFormData(prev => ({
+      setFormData((prev) => ({
         ...prev,
         location_lat: lat,
         location_lon: lon,
-        location_address: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
+        location_address: "",
       }));
 
-      toast.error("Full address unavailable. Please enter it manually.");
+      toast.error("Address unavailable. Please enter it manually.");
     }
   };
 
-  // Detect current location
+  // Automatically detect current GPS location
   const getLocation = () => {
     if (!navigator.geolocation) {
       toast.error("GPS is not supported by your browser.");
@@ -141,13 +187,13 @@ export default function WasteReport() {
     setDetecting(true);
 
     navigator.geolocation.getCurrentPosition(
-      async position => {
+      async (position) => {
         const lat = position.coords.latitude;
         const lon = position.coords.longitude;
 
         await updateSelectedLocation(lat, lon);
 
-        if (mapInstance.current) {
+        if (mapInstance.current && window.L) {
           mapInstance.current.setView([lat, lon], 17);
 
           if (markerInstance.current) {
@@ -159,23 +205,32 @@ export default function WasteReport() {
         }
 
         setDetecting(false);
-        toast.success("Location detected successfully!");
       },
-      error => {
-        console.error(error);
+      (error) => {
+        console.error("GPS error:", error);
         setDetecting(false);
-        toast.error("Allow location permission or select a location on the map.");
+
+        if (error.code === 1) {
+          toast.error("Please allow location permission in your browser.");
+        } else {
+          toast.error("Unable to detect location. Please try again.");
+        }
       },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+      {
+        enableHighAccuracy: true,
+        timeout: 20000,
+        maximumAge: 0,
+      }
     );
   };
 
+  // Automatically detect location when page opens
   useEffect(() => {
     checkUser();
     getLocation();
   }, []);
 
-  // Initialize map
+  // Initialize interactive map
   useEffect(() => {
     if (!showMap || !mapContainer.current) return;
 
@@ -206,10 +261,13 @@ export default function WasteReport() {
 
         L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 19,
-          attribution: '&copy; OpenStreetMap contributors',
+          attribution: "&copy; OpenStreetMap contributors",
         }).addTo(map);
 
-        if (formData.location_lat !== null && formData.location_lon !== null) {
+        if (
+          formData.location_lat !== null &&
+          formData.location_lon !== null
+        ) {
           markerInstance.current = L.marker([lat, lon]).addTo(map);
         }
 
@@ -220,14 +278,19 @@ export default function WasteReport() {
           if (markerInstance.current) {
             markerInstance.current.setLatLng([selectedLat, selectedLon]);
           } else {
-            markerInstance.current = L.marker([selectedLat, selectedLon]).addTo(map);
+            markerInstance.current = L.marker([
+              selectedLat,
+              selectedLon,
+            ]).addTo(map);
           }
 
           updateSelectedLocation(selectedLat, selectedLon);
         });
 
         setTimeout(() => {
-          if (!cancelled) map.invalidateSize();
+          if (!cancelled) {
+            map.invalidateSize();
+          }
         }, 250);
       } catch (error) {
         console.error(error);
@@ -248,7 +311,7 @@ export default function WasteReport() {
     };
   }, [showMap]);
 
-  // Search location
+  // Search for a location on the map
   const searchLocation = async () => {
     if (!mapSearch.trim()) {
       toast.error("Enter a location to search.");
@@ -262,7 +325,9 @@ export default function WasteReport() {
         `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(mapSearch)}`
       );
 
-      if (!response.ok) throw new Error("Search failed");
+      if (!response.ok) {
+        throw new Error("Location search failed");
+      }
 
       const results = await response.json();
 
@@ -296,26 +361,29 @@ export default function WasteReport() {
     }
   };
 
-  // Submit report
+  // Submit waste report
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!user) return;
+    if (!user) {
+      toast.error("Please log in first.");
+      return;
+    }
 
     if (
       formData.location_lat === null ||
       formData.location_lon === null ||
       !formData.location_address.trim() ||
-      formData.location_address === "Detecting full address..."
+      formData.location_address === "Detecting your full address..."
     ) {
-      toast.error("Please select and confirm your location.");
+      toast.error("Please wait for your location address or enter it manually.");
       return;
     }
 
     setLoading(true);
 
     try {
-      let imageUrl = null;
+      let imageUrl: string | null = null;
 
       if (imageFile) {
         const fileExt = imageFile.name.split(".").pop();
@@ -327,7 +395,9 @@ export default function WasteReport() {
 
         if (uploadError) throw uploadError;
 
-        const { data: { publicUrl } } = supabase.storage
+        const {
+          data: { publicUrl },
+        } = supabase.storage
           .from("waste-images")
           .getPublicUrl(fileName);
 
@@ -342,30 +412,44 @@ export default function WasteReport() {
 
       if (error) throw error;
 
-      const { data: points } = await supabase
+      const { data: points, error: pointsError } = await supabase
         .from("eco_points")
         .select("*")
         .eq("user_id", user.id)
-        .single();
+        .maybeSingle();
+
+      if (pointsError) throw pointsError;
 
       if (points) {
-        await supabase.from("eco_points").update({
-          points: points.points + 10,
-          total_reports: points.total_reports + 1,
-        }).eq("user_id", user.id);
+        const { error: updateError } = await supabase
+          .from("eco_points")
+          .update({
+            points: points.points + 10,
+            total_reports: points.total_reports + 1,
+          })
+          .eq("user_id", user.id);
+
+        if (updateError) throw updateError;
       } else {
-        await supabase.from("eco_points").insert({
-          user_id: user.id,
-          points: 10,
-          total_reports: 1,
-        });
+        const { error: insertError } = await supabase
+          .from("eco_points")
+          .insert({
+            user_id: user.id,
+            points: 10,
+            total_reports: 1,
+          });
+
+        if (insertError) throw insertError;
       }
 
-      toast.success("Report submitted successfully! You earned 10 EcoPoints.");
+      toast.success(
+        "Report submitted successfully! You earned 10 EcoPoints."
+      );
+
       navigate("/");
     } catch (error: any) {
       console.error(error);
-      toast.error(error.message || "Failed to submit report");
+      toast.error(error.message || "Failed to submit report.");
     } finally {
       setLoading(false);
     }
@@ -392,9 +476,12 @@ export default function WasteReport() {
                   id="title"
                   placeholder="e.g., Overflowing garbage bin"
                   value={formData.title}
-                  onChange={e => setFormData(prev => ({
-                    ...prev, title: e.target.value
-                  }))}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      title: e.target.value,
+                    }))
+                  }
                   required
                 />
               </div>
@@ -405,24 +492,39 @@ export default function WasteReport() {
                   id="description"
                   placeholder="Provide details about the waste issue..."
                   value={formData.description}
-                  onChange={e => setFormData(prev => ({
-                    ...prev, description: e.target.value
-                  }))}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      description: e.target.value,
+                    }))
+                  }
                   rows={4}
                 />
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="location">Full Location Address *</Label>
+
                 <Input
                   id="location"
-                  placeholder="Your detected full address will appear here"
+                  placeholder={
+                    detecting
+                      ? "Detecting your location..."
+                      : "Your detected full address will appear here"
+                  }
                   value={formData.location_address}
-                  onChange={e => setFormData(prev => ({
-                    ...prev, location_address: e.target.value
-                  }))}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      location_address: e.target.value,
+                    }))
+                  }
                   required
                 />
+
+                <p className="text-xs text-muted-foreground">
+                  Your GPS location is detected automatically when this page opens.
+                </p>
 
                 <Button
                   type="button"
@@ -432,7 +534,9 @@ export default function WasteReport() {
                   disabled={detecting}
                 >
                   <Navigation className="mr-2 h-4 w-4" />
-                  {detecting ? "Detecting Location..." : "Detect My Current Location"}
+                  {detecting
+                    ? "Detecting Location..."
+                    : "Detect My Current Location"}
                 </Button>
 
                 <Button
@@ -451,8 +555,8 @@ export default function WasteReport() {
                       <Input
                         placeholder="Search area, street or place..."
                         value={mapSearch}
-                        onChange={e => setMapSearch(e.target.value)}
-                        onKeyDown={e => {
+                        onChange={(e) => setMapSearch(e.target.value)}
+                        onKeyDown={(e) => {
                           if (e.key === "Enter") {
                             e.preventDefault();
                             searchLocation();
@@ -486,7 +590,7 @@ export default function WasteReport() {
                     />
 
                     <p className="text-sm text-muted-foreground">
-                      Tap anywhere on the map to select the exact location.
+                      Tap anywhere on the map to select a location.
                     </p>
 
                     <Button
@@ -500,23 +604,27 @@ export default function WasteReport() {
                   </div>
                 )}
 
-                {formData.location_lat !== null && formData.location_lon !== null && (
-                  <p className="text-sm text-muted-foreground">
-                    Latitude: {formData.location_lat.toFixed(6)}
-                    {" | "}
-                    Longitude: {formData.location_lon.toFixed(6)}
-                  </p>
-                )}
+                {formData.location_lat !== null &&
+                  formData.location_lon !== null && (
+                    <p className="text-sm text-muted-foreground">
+                      Latitude: {formData.location_lat.toFixed(6)}
+                      {" | "}
+                      Longitude: {formData.location_lon.toFixed(6)}
+                    </p>
+                  )}
               </div>
 
               <div className="space-y-2">
                 <Label htmlFor="image">Upload Photo (Optional)</Label>
+
                 <div className="flex items-center gap-4">
                   <Input
                     id="image"
                     type="file"
                     accept="image/*"
-                    onChange={e => setImageFile(e.target.files?.[0] || null)}
+                    onChange={(e) =>
+                      setImageFile(e.target.files?.[0] || null)
+                    }
                     className="flex-1"
                   />
                   <Camera className="h-5 w-5 text-muted-foreground" />
